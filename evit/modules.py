@@ -1,6 +1,5 @@
 import torch
 
-from cache import PrototypeCache
 
 
 
@@ -10,8 +9,7 @@ from cache import PrototypeCache
 
 import torch
 
-from merge import bipartite_soft_matching
-from cache import PrototypeCache
+from evit.merge import bipartite_soft_matching
 
 
 def reuse(prototypes, x, mask_reuse, idx):
@@ -71,8 +69,8 @@ def caching(
 
     """
 
-
     B,H,N,D = k.shape
+
 
 
 
@@ -106,9 +104,8 @@ def caching(
 
     m,u = bipartite_soft_matching(
         x,
-        merge_ratio=merge_ratio
+        r=merge_ratio
     )
-
 
 
     prototypes = m(x)
@@ -176,6 +173,9 @@ def matching(
     k,
     v,
     cache,
+    merge_ratio,
+    reuse_threshold,
+    reduce_threshold
 ):
     
 
@@ -196,8 +196,10 @@ def matching(
 
     x_reuse, k_reuse, v_reuse = reuse(cache.prototypes, x, mask_reuse, idx)
 
-    xunm_idx_expanded = unm_idx.unsqueeze(-1).expand(-1, -1, x.shape[-1])  # [B, num_unm, C]
-    x_unm = torch.gather(x, dim=1, index=unm_idx_expanded)
+    unm_idx = idx[mask_unm]
+
+    x_unm_idx_expanded = unm_idx.unsqueeze(-1).expand(-1, -1, x.shape[-1])  # [B, num_unm, C]
+    x_unm = torch.gather(x, dim=1, index=x_unm_idx_expanded)
 
     x_proto, k_proto, v_proto = reduce(cache.prototypes, mask_reduce, idx)
 

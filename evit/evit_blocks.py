@@ -5,6 +5,7 @@ from math import sqrt, prod
 
 from evit.base import ExtendedModule, numeric_tuple
 from evit.counting import CountedAdd, CountedLinear, CountedMatmul
+from evit.blocks import Block
 
 from evit.utils import (
     DropPath,
@@ -15,21 +16,28 @@ from utils.image import pad_to_size
 
 from .cache import PrototypeCache
 
-from evit.modules import matching, caching
+from evit.modules import matching, caching 
 
 LN_EPS = 1e-6
 
 
-class TBKVBlock(Block):
+class EVITBlock(Block):
 
     def __init__(self, merge_ratio: float = 0.5, caching: bool = False,reuse_threshold: float = 0.75,reduce_threshold: float = 0.5, **super_kwargs):
 
+        super_kwargs.pop("has_class_token", None)
+
         super().__init__(**super_kwargs)
 
+        # Caching mode
         self.caching = caching
+
+        # Hyperparameters 
         self.merge_ratio = merge_ratio
         self.reuse_threshold = reuse_threshold
         self.reduce_threshold = reduce_threshold
+
+        # Cache
         self.cache = PrototypeCache()
 
         # Split QKV so that Block has attributes q, k and v
@@ -95,46 +103,120 @@ class TBKVBlock(Block):
                                       missing_keys, unexpected_keys, error_msgs)
 
     def forward(self, x):
+
         skip_1 = x
         x = self.input_layer_norm(x)
+        B, N, C = x.shape
+        if not self.caching:
 
-        if not caching:
             x_unm, x_reuse, x_proto, k_reuse, v_reuse, k_proto, v_proto = matching(
+
                 x,
+
                 self.k,
+
                 self.v,
+
                 self.cache,
+
                 self.merge_ratio,
+
                 self.reuse_threshold,
+
                 self.reduce_threshold
+
             )
 
-            q = self.q(x)
-            tokens_forward = torch.cat([x_unm, x_reuse], dim=1)
+            # tokens after merging
 
-            k_forward = self.k(tokens_forward)
-            v_forward = self.v(tokens_forward)
+            new_tokens = torch.cat(
 
-            k = torch.cat([k_forward, k_proto], dim=1)
-            v = torch.cat([v_forward, v_proto], dim=1)
-                    
+                [x_proto, x_reuse, x_unm],
+
+                dim=1
+
+            )
+
+            # Query comes from final token set
+
+            q = self.q(new_tokens)
+
+            # KV memory
+
+            x_forward = torch.cat(
+
+                [x_unm, x_reuse],
+
+                dim=1
+
+            )
+
+            k_forward = self.k(x_forward)
+
+            v_forward = self.v(x_forward)
+
+            k = torch.cat(
+
+                [k_proto, k_reuse, k_forward],
+
+                dim=1
+
+            )
+
+            v = torch.cat(
+
+                [v_proto, v_reuse, v_forward],
+
+                dim=1
+
+            )
+
+            # heads
+
+            q = self._partition_heads(q)
+
+            k = self._partition_heads(k)
+
+            v = self._partition_heads(v)
+
+            x, ats_indices = self._forward_attention(
+
+                q,
+
+                k,
+
+                v
+
+            )
+
+
+
+        else:
+
+            x = self.qkv(x)
+
+            x, ats_indices = self._forward_attention(
+
+                *self._partition_heads(
+
+                    self._partition_windows(x, in_qkv_domain=True)
+
+                )
+
+            )
         
-        
-        # Linearly project x into qkv space.
-        x = self.qkv(x)
-
-
-        # Compute attention on the qkv representation.
-        x, ats_indices = self._forward_attention(x)
-
-        if caching:
+        if self.caching:
+            head_dim = x.shape[-1] // self.heads
+            k = self.k(skip_1).reshape(B, N, self.heads, head_dim).permute(0, 2, 1, 3)
+            v = self.v(skip_1).reshape(B, N, self.heads, head_dim).permute(0, 2, 1, 3)
             self.cache = caching(
                 x,
-                self.k(skip_1),
-                self.v(skip_1),
+                k,
+                v,
                 self.cache,
                 self.merge_ratio
             )
+
 
         skip_1 = self._gather_ats_skip(skip_1, ats_indices)
         
@@ -153,6 +235,30 @@ class TBKVBlock(Block):
     def reset_self(self):
         self.last_ats_indices = None
 
+    def _forward_attention(self, q, k, v):
+
+        attn = self.matmul(
+            q / self.scale,
+            k.transpose(-2,-1)
+        )
+
+        if self.relative_position is not None:
+            attn = self.relative_position(attn, q)
+
+        attn = attn.softmax(dim=-1)
+
+        attn, ats_indices = self._adaptive_token_sampling(attn, v)
+
+        attn, v, old_dtype = self._cast_matmul_2(attn, v)
+
+        x = self.matmul(attn, v)
+
+        x = self._recombine_heads(x)
+        x = self._recombine_windows(x)
+
+        x = self._uncast_matmul_2(x, old_dtype)
+
+        return x, ats_indices
     
 
     

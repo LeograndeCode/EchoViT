@@ -1,15 +1,22 @@
+import os
+import sys
+
 import torch
 import torch.nn as nn
 from torchvision.transforms import Normalize
 
 
-from evit.backbones import EViTBackbone
-from evit.blocks import Block, EViTBlock, LN_EPS
+if __package__ is None or __package__ == "":
+    sys.path.append(os.path.dirname(os.path.dirname(__file__)))
+
+
+from evit.evit_backbones import EVITBackbone as EViTBackbone
+from evit.evit_blocks import EVITBlock, LN_EPS
 from evit.base import ExtendedModule
 from evit.counting import CountedLinear
 
 
-from utils.image import as_float32, resize_to_fit
+from utils import as_float32, resize_to_fit
 
 
 # Resources consulted:
@@ -50,6 +57,7 @@ class EVITFactorizedViViT(ExtendedModule):
         dropout_rate=0.0,
         spatial_only=False,
         temporal_only=False,
+        caching=True,
     ):
         """
         :param classes: The number of output classes
@@ -106,6 +114,7 @@ class EVITFactorizedViViT(ExtendedModule):
             nn.Dropout(dropout_rate) if (dropout_rate > 0.0) else nn.Identity()
         )
         self.classifier = CountedLinear(in_features=dim, out_features=classes)
+        self.set_mode("caching")
 
     def set_mode(self, mode):
         """Switch all EVITBlocks between 'caching' and 'matching' modes."""
@@ -328,3 +337,56 @@ class ViViTSubModel(ExtendedModule):
         # Extract the class embedding token.
         x = x[:, 0]
         return x
+
+
+def main():
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"using device: {device}")
+
+    model = EVITFactorizedViViT(
+        classes=10,
+        input_shape=(4, 3, 32, 32),
+        normalize_mean=(0.485, 0.456, 0.406),
+        normalize_std=(0.229, 0.224, 0.225),
+        spatial_config={
+            "block_config": {
+                "dim": 32,
+                "heads": 4,
+                "mlp_ratio": 2,
+                "caching": False,
+            },
+            "depth": 1,
+            "position_encoding_size": (8, 8),
+            "block_class": "EVITBlock",
+        },
+        spatial_views=1,
+        temporal_config={
+            "block_config": {
+                "dim": 32,
+                "heads": 4,
+                "mlp_ratio": 2,
+                "caching": False,
+            },
+            "depth": 1,
+            "position_encoding_size": (4,),
+            "block_class": "EVITBlock",
+        },
+        temporal_stride=1,
+        temporal_views=1,
+        tubelet_shape=(1, 4, 4),
+        batch_views=True,
+        dropout_rate=0.0,
+    ).to(device)
+
+    model.eval()
+    x = torch.randn(2, 4, 3, 32, 32, device=device)
+    with torch.no_grad():
+        out = model(x)
+
+    print("input shape:", tuple(x.shape))
+    print("output shape:", tuple(out.shape))
+    print("output sample:", out[0].detach().cpu())
+
+
+if __name__ == "__main__":
+    main()

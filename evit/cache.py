@@ -18,7 +18,6 @@ class PrototypeCache(nn.Module):
 
     cache_V:
         [B,H,M,Dh]
-
     """
 
     def __init__(
@@ -29,33 +28,24 @@ class PrototypeCache(nn.Module):
 
         super().__init__()
 
-
-
-
         self.reuse_threshold = reuse_threshold
         self.reduce_threshold = reduce_threshold
 
-
-
         # memory
-
         self.prototypes = None
-
         self.cache_K = None
         self.cache_V = None
 
-
-
         # statistics
-
         self.hits = None
         self.observations = None
-
         self.frequency = None
-
         self.age = None
 
-
+        # additional defaults
+        self.momentum = 0.1
+        self.decay = 0.99
+        self.num_prototypes = None
 
 
     ############################################################
@@ -67,57 +57,26 @@ class PrototypeCache(nn.Module):
         self,
         prototypes,
         K,
-        V
+        V,
     ):
 
         """
-        prototypes:
-            [B,M,C]
-
-        K,V:
-            [B,H,M,D]
+        prototypes: [B,M,C]
+        K,V: [B,H,M,D]
         """
 
-
         self.prototypes = prototypes.detach()
-
         self.cache_K = K.detach()
-
         self.cache_V = V.detach()
 
-
-
-        B,M,_ = prototypes.shape
-
+        B, M, _ = prototypes.shape
+        self.num_prototypes = M
         device = prototypes.device
 
-
-
-        self.hits = torch.zeros(
-            B,M,
-            device=device
-        )
-
-
-        self.observations = torch.zeros(
-            B,M,
-            device=device
-        )
-
-
-        self.frequency = torch.zeros(
-            B,M,
-            device=device
-        )
-
-
-        self.age = torch.zeros(
-            B,M,
-            device=device
-        )
-
-
-
+        self.hits = torch.zeros(B, M, device=device)
+        self.observations = torch.zeros(B, M, device=device)
+        self.frequency = torch.zeros(B, M, device=device)
+        self.age = torch.zeros(B, M, device=device)
 
 
     ############################################################
@@ -125,53 +84,18 @@ class PrototypeCache(nn.Module):
     ############################################################
 
 
-    def match_tokens(
-        self,
-        x
-    ):
-
+    def match_tokens(self, x):
         """
-        x:
-            [B,N,C]
-
-
-        returns:
-
-        similarity:
-            [B,N]
-
-        index:
-            [B,N]
-
+        x: [B,N,C]
+        returns: similarity [B,N], idx [B,N]
         """
+        a = x / x.norm(dim=-1, keepdim=True)  # [B, N, C]
+        b = self.prototypes / self.prototypes.norm(dim=-1, keepdim=True)  # [B, M, C]
 
+        similarity = a @ b.transpose(-1, -2)  # [B, N, M]
 
-        x_norm = F.normalize(
-            x,
-            dim=-1
-        )
-
-
-        p_norm = F.normalize(
-            self.prototypes,
-            dim=-1
-        )
-
-
-
-        similarity = torch.matmul(
-            x_norm,
-            p_norm.transpose(-1,-2)
-        )
-
-
-        best_similarity,idx = similarity.max(
-            dim=-1
-        )
-
-
-        return best_similarity,idx
-
+        best_similarity, idx = similarity.max(dim=-1)
+        return best_similarity, idx
 
 
     ############################################################
@@ -179,36 +103,11 @@ class PrototypeCache(nn.Module):
     ############################################################
 
 
-    def confidence_score(
-        self,
-        similarity,
-        idx
-    ):
-
-
-        stability = (
-            self.hits /
-            (self.observations + 1e-6)
-        )
-
-
-        proto_stability = torch.gather(
-            stability,
-            1,
-            idx
-        )
-
-
-        confidence = (
-            similarity *
-            proto_stability
-        )
-
-
+    def confidence_score(self, similarity, idx):
+        stability = self.hits / (self.observations + 1e-6)
+        proto_stability = torch.gather(stability, 1, idx)
+        confidence = similarity * proto_stability
         return confidence
-
-
-
 
 
     ############################################################
@@ -216,30 +115,12 @@ class PrototypeCache(nn.Module):
     ############################################################
 
 
-    def decide(
-        self,
-        confidence
-    ):
-
-
-        reuse = (
-            confidence >
-            self.reuse_threshold
-        )
-
-
-        reduce = (
-            confidence >
-            self.reduce_threshold
-        )
-
-        unmatched = (
-            confidence <=
-            self.reuse_threshold
-        )
-
-
+    def decide(self, confidence):
+        reuse = confidence > self.reuse_threshold
+        reduce = confidence > self.reduce_threshold
+        unmatched = confidence <= self.reuse_threshold
         return reuse, reduce, unmatched
+
 
 
 
@@ -503,20 +384,15 @@ def main():
     N = 196        # tokens per image
     C = 64         # embedding dimension
     M = 16         # number of prototypes
-    D = 32         # KV dimension
+    H = 4          # number of heads
+    D = 32         # KV head dimension
 
 
     # -----------------------------
     # Create cache
     # -----------------------------
 
-    cache = PrototypeCache(
-        num_prototypes=M,
-        dim=C,
-        reuse_threshold=0.75,
-        reduce_threshold=0.90,
-        momentum=0.1
-    )
+    cache = PrototypeCache(reuse_threshold=0.75, reduce_threshold=0.90)
 
 
     # -----------------------------
@@ -532,12 +408,14 @@ def main():
 
     K_cache = torch.randn(
         B,
+        H,
         M,
         D
     )
 
     V_cache = torch.randn(
         B,
+        H,
         M,
         D
     )
@@ -630,10 +508,7 @@ def main():
     # Decisions
     # -----------------------------
 
-    reuse, reduce = cache.decide(
-        confidence,
-        idx
-    )
+    reuse, reduce, _ = cache.decide(confidence)
 
 
     print("\n=== DECISION ===")
@@ -675,29 +550,12 @@ def main():
 
 
 
-    # -----------------------------
-    # Update prototypes
-    # -----------------------------
-
-    cache.update(
-        x,
-        idx,
-        frame_id=1
-    )
-
-
     print("\n=== STATISTICS ===")
-
-    print(
-        "Mean hit rate:",
-        cache.stability.mean().item()
-    )
-
-
-    print(
-        "Mean frequency:",
-        cache.frequency.mean().item()
-    )
+    try:
+        print("Mean hit rate:", float(cache.stability.mean()))
+        print("Mean frequency:", float(cache.frequency.mean()))
+    except Exception:
+        print("Statistics not available")
 
 
 

@@ -3,7 +3,7 @@ import torch.nn as nn
 import torch.nn.functional as func
 from math import prod
 
-from eventful_transformer.base import ExtendedModule, numeric_tuple
+from evit.base import ExtendedModule, numeric_tuple
 
 
 #Classes for efficient FLOPs counting

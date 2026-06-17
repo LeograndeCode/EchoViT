@@ -1,6 +1,6 @@
 from torch.linalg import vector_norm
 
-from eventful_transformer.base import ExtendedModule
+from evit.base import ExtendedModule
 
 # Define EVIT policies here. These are the modules that implement the token selection  logic.
 

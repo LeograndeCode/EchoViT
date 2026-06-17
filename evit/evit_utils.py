@@ -2,7 +2,7 @@ import torch
 from typing import Tuple
 from einops import rearrange
 from typing import Any, Callable, Dict, Optional, Tuple
-from eventful_transformer.merge import bipartite_soft_matching
+from evit.merge import bipartite_soft_matching
 
 def get_objective_score(score_attn):
     """Compute saliency score from attention."""

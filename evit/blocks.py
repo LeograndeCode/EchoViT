@@ -5,14 +5,6 @@ from math import sqrt, prod
 
 from evit.base import ExtendedModule, numeric_tuple
 from evit.counting import CountedAdd, CountedLinear, CountedMatmul
-from evit.modules import (
-    SimpleSTGTGate,
-    TokenBuffer,
-    TokenDeltaGate,
-    TokenGate,
-    MatmulDeltaAccumulator,
-    MatmulBuffer,
-)
 from evit.utils import (
     DropPath,
     RelativePositionEmbedding,

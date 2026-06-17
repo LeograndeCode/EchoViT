@@ -5,6 +5,17 @@ from evit.base import ExtendedModule
 from evit.utils import PositionEncoding
 
 
+def _resolve_block_class(block_class_name):
+    """Resolve block class from evit.blocks or evit.evit_blocks."""
+    block_class = getattr(blocks, block_class_name, None)
+    if block_class is not None:
+        return block_class
+    if block_class_name == "EVITBlock":
+        from evit.evit_blocks import EVITBlock
+        return EVITBlock
+    raise AttributeError(f"module 'evit.blocks' has no attribute '{block_class_name}'")
+
+
 class ViTBackbone(ExtendedModule):
     """
     Common backbone for vision Transformers.
@@ -55,7 +66,7 @@ class ViTBackbone(ExtendedModule):
             else:
                 block_config_i["window_size"] = None
             self.blocks.append(
-                getattr(blocks, block_class_i)(input_size=input_size, **block_config_i)
+                _resolve_block_class(block_class_i)(input_size=input_size, **block_config_i)
             )
 
     def forward(self, x):

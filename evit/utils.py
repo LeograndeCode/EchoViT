@@ -3,8 +3,8 @@ from math import prod
 from torch import nn as nn
 from torch.nn import functional as func
 
-from eventful_transformer.base import ExtendedModule
-from eventful_transformer.counting import CountedAdd, CountedEinsum
+from evit.base import ExtendedModule
+from evit.counting import CountedAdd, CountedEinsum
 
 
 class DropPath(ExtendedModule):

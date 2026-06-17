@@ -4,9 +4,9 @@
 
 import torch
 from typing import Tuple, Optional
-from eventful_transformer.tbkv_utils import extract_bg_fg_tokens
-from eventful_transformer.merge import bipartite_soft_matching
-from eventful_transformer.cache import Cache
+from evit.tbkv_utils import extract_bg_fg_tokens
+from evit.merge import bipartite_soft_matching
+from evit.cache import Cache
 
 try:
     from tome.merge import merge_source, merge_wavg
